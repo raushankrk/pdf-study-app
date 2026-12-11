@@ -122,6 +122,24 @@ CREATE TABLE IF NOT EXISTS embeddings (
 CREATE INDEX IF NOT EXISTS idx_embeddings_project ON embeddings(project_id);
 CREATE INDEX IF NOT EXISTS idx_embeddings_doc ON embeddings(doc_id);
 
+-- Per-page parsed text (Markdown + line bounding boxes) produced by LiteParse.
+-- `markdown` is the page's Markdown text; `lines_json` is a JSON array of
+-- {text, x0, y0, x1, y1} line boxes in PDF points (72 DPI, top-left origin),
+-- used to build a selectable text layer for scanned / image-only pages.
+-- `status` is one of: 'ok' (text recovered), 'no_text' (page had no
+-- extractable text — kept so the layer is empty by design, not by accident),
+-- 'failed' (the page raised an error during parsing).
+CREATE TABLE IF NOT EXISTS page_text (
+    doc_id TEXT NOT NULL,
+    page_id TEXT NOT NULL,
+    project_id TEXT NOT NULL DEFAULT 'default',
+    markdown TEXT NOT NULL DEFAULT '',
+    lines_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'ok',
+    PRIMARY KEY (project_id, doc_id, page_id)
+);
+CREATE INDEX IF NOT EXISTS idx_page_text_doc ON page_text(project_id, doc_id);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT NOT NULL,
     project_id TEXT NOT NULL DEFAULT 'default',

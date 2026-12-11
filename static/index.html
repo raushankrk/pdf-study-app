@@ -19,7 +19,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
     <!-- FontAwesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/css/style.css?v=ipadcolor-v23">
+    <link rel="stylesheet" href="/css/style.css?v=liteparse-v4">
     
     <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
 
@@ -953,6 +953,37 @@
         </div>
     </div>
 
+    <!-- Parsed Markdown viewer (file action: "View parsed Markdown").
+         Shows the raw LiteParse Markdown per page plus the LangChain chunk
+         breakdown with explicit ============ chunk-N =============== delimiters. -->
+    <div id="parsed-md-modal" class="fixed inset-0 modal-backdrop hidden flex items-center justify-center z-[9999]">
+        <div class="bg-white rounded-lg shadow-xl p-5 max-w-3xl w-full max-h-[85vh] flex flex-col">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="text-base font-bold text-gray-800 truncate">
+                    <i class="fa-solid fa-file-lines mr-2 text-blue-600"></i>
+                    <span id="parsed-md-title">Parsed Markdown</span>
+                </h3>
+                <div class="flex items-center gap-2">
+                    <select id="parsed-md-page-select" class="text-xs border border-gray-300 rounded px-2 py-1 bg-white max-w-[10rem]"></select>
+                    <button onclick="closeParsedMarkdownModal()" class="text-gray-400 hover:text-red-500 transition-colors" title="Close"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+            </div>
+            <div class="text-xs text-gray-500 mb-2">
+                LangChain chunks for the whole PDF. Chunks are numbered
+                globally across the document; a chunk that spans a page
+                boundary keeps its number and is shown on each page it touches,
+                with a "continue" marker where it carries over. Boundaries
+                reflect the current chat-setting chunk size (footer). Scanned
+                pages show OCR text.
+            </div>
+            <pre id="parsed-md-body" class="flex-1 overflow-auto bg-gray-50 border border-gray-200 rounded p-3 text-xs leading-relaxed whitespace-pre-wrap break-words font-mono text-gray-800"></pre>
+            <div class="mt-3 flex justify-between items-center">
+                <span id="parsed-md-meta" class="text-xs text-gray-400"></span>
+                <button onclick="closeParsedMarkdownModal()" class="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded text-sm">Close</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Multi-device Conflict Modal (used by conflict.js → showPageConflictModal) -->
     <div id="conflict-modal" class="fixed inset-0 modal-backdrop hidden flex items-center justify-center z-[9999]">
         <div class="bg-white rounded-lg shadow-xl p-6 max-w-lg w-full">
@@ -970,31 +1001,31 @@
         </div>
     </div>
 
-    <script src="/js/utils.js?v=ipadcolor-v23"></script>
-    <script src="/js/config.js?v=ipadcolor-v23"></script>
-    <script src="/js/api.js?v=ipadcolor-v23"></script>
-    <script src="/js/state.js?v=ipadcolor-v23"></script>
-    <script src="/js/database.js?v=ipadcolor-v23"></script>
+    <script src="/js/utils.js?v=liteparse-v4"></script>
+    <script src="/js/config.js?v=liteparse-v4"></script>
+    <script src="/js/api.js?v=liteparse-v4"></script>
+    <script src="/js/state.js?v=liteparse-v4"></script>
+    <script src="/js/database.js?v=liteparse-v4"></script>
     <script src="/js/ui.js?v=compact-lock-fix-v1"></script>
-    <script src="/js/floattools.js?v=ipadcolor-v23"></script>
-    <script src="/js/sizemenu.js?v=ipadcolor-v23"></script>
-    <script src="/js/colormenu.js?v=ipadcolor-v23"></script>
-    <script src="/js/ai.js?v=ipadcolor-v23"></script>
+    <script src="/js/floattools.js?v=liteparse-v4"></script>
+    <script src="/js/sizemenu.js?v=liteparse-v4"></script>
+    <script src="/js/colormenu.js?v=liteparse-v4"></script>
+    <script src="/js/ai.js?v=liteparse-v4"></script>
     <script src="/js/chatmention.js?v=mention-v1"></script>
-    <script src="/js/pdf.js?v=ipadcolor-v23"></script>
-    <script src="/js/search.js?v=ipadcolor-v23"></script>
-    <script src="/js/annotations.js?v=ipadcolor-v23"></script>
-    <script src="/js/links.js?v=ipadcolor-v23"></script>
+    <script src="/js/pdf.js?v=liteparse-v4"></script>
+    <script src="/js/search.js?v=liteparse-v4"></script>
+    <script src="/js/annotations.js?v=liteparse-v4"></script>
+    <script src="/js/links.js?v=liteparse-v4"></script>
     <!-- NEW: undo/redo history + multi-device conflict detection -->
-    <script src="/js/undo.js?v=ipadcolor-v23"></script>
-    <script src="/js/conflict.js?v=ipadcolor-v23"></script>
+    <script src="/js/undo.js?v=liteparse-v4"></script>
+    <script src="/js/conflict.js?v=liteparse-v4"></script>
     <!-- NEW: Yjs real-time collaboration (CRDT sync over WebSocket). -->
-    <script src="/js/yjs-collab.js?v=ipadcolor-v23"></script>
+    <script src="/js/yjs-collab.js?v=liteparse-v4"></script>
     <!-- NEW: folder + file management modules -->
-    <script src="/js/folders.js?v=ipadcolor-v23"></script>
-    <script src="/js/filemanager.js?v=ipadcolor-v23"></script>
-    <script src="/js/events.js?v=ipadcolor-v23"></script>
-    <script src="/js/app.js?v=ipadcolor-v23"></script>
+    <script src="/js/folders.js?v=liteparse-v4"></script>
+    <script src="/js/filemanager.js?v=liteparse-v4"></script>
+    <script src="/js/events.js?v=liteparse-v4"></script>
+    <script src="/js/app.js?v=liteparse-v4"></script>
 
 <script>
 (function () {

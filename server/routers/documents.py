@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from .. import config
 from .. import database as db
 from ..deps import get_current_project
+from ..services import embeddings as emb_service
 
 router = APIRouter()
 
@@ -129,6 +130,7 @@ def _delete_document_completely(doc_id: str, project_id: str):
     db.execute("DELETE FROM documents WHERE id = ? AND project_id = ?", (doc_id, project_id))
     db.execute("DELETE FROM annotations WHERE doc_id = ? AND project_id = ?", (doc_id, project_id))
     db.execute("DELETE FROM embeddings WHERE doc_id = ? AND project_id = ?", (doc_id, project_id))
+    db.execute("DELETE FROM page_text WHERE doc_id = ? AND project_id = ?", (doc_id, project_id))
     # Delete any links that reference this doc
     all_links = db.query_all(
         "SELECT id, source_json, target_json FROM links WHERE project_id = ?", (project_id,)
@@ -187,6 +189,67 @@ def get_document_file(doc_id: str, project_id: str = Depends(get_current_project
         data = f.read()
     return Response(content=data, media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{row["name"]}"'})
+
+
+@router.get("/{doc_id}/pages/{page_id}/lines")
+def get_page_lines(doc_id: str, page_id: str, project_id: str = Depends(get_current_project)):
+    """Return the stored per-page text for building a selectable / searchable
+    text layer.
+
+    Body: { status, markdown, lines } where `lines` is a JSON array of
+    {text, x0, y0, x1, y1} in PDF points (top-left origin, 72 DPI). Used by
+    the frontend for scanned / image-only pages where pdf.js getTextContent()
+    returns nothing — the OCR lines are positioned as transparent spans.
+    """
+    row = db.query_one(
+        "SELECT markdown, lines_json, status FROM page_text "
+        "WHERE doc_id = ? AND page_id = ? AND project_id = ?",
+        (doc_id, page_id, project_id)
+    )
+    if not row:
+        # Not parsed yet (or page was inserted after the last index). Return
+        # an empty payload with status 'no_text' so the frontend falls back
+        # to pdf.js's own text layer.
+        return {"status": "no_text", "markdown": "", "lines": []}
+    try:
+        lines = json.loads(row["lines_json"]) if row["lines_json"] else []
+    except json.JSONDecodeError:
+        lines = []
+    return {
+        "status": row["status"] or "ok",
+        "markdown": row["markdown"] or "",
+        "lines": lines,
+    }
+
+
+@router.get("/{doc_id}/markdown")
+def get_document_markdown(doc_id: str, project_id: str = Depends(get_current_project),
+                          chunk_size: Optional[int] = None,
+                          chunk_overlap: Optional[int] = None):
+    """Return the parsed Markdown for every page of a document, plus the
+    chunk boundaries that were produced (and embedded) from that Markdown.
+
+    Used by the "View parsed Markdown" file action to display the raw
+    LiteParse output and the LangChain chunk breakdown side by side:
+
+        ============ chunk-1 ===============
+        <heading path>
+        <chunk text>
+        ============ chunk-2 ===============
+        ...
+
+    Query params `chunk_size` / `chunk_overlap` (optional) override the
+    splitter config so the viewer previews the boundaries the user's
+    *current* chat settings would produce, without requiring a re-index. When
+    omitted, the backend defaults (1000, 100) are used.
+
+    Returns: { doc_id, name, indexed, chunk_size, chunk_overlap,
+              pages: [ { page_id, page_num, status, markdown,
+              chunks: [ {index, heading_path, text} ] } ] }
+    """
+    cs = chunk_size if chunk_size is not None else emb_service._CHUNK_SIZE
+    co = chunk_overlap if chunk_overlap is not None else emb_service._CHUNK_OVERLAP
+    return emb_service.get_doc_parsed_markdown(project_id, doc_id, cs, co)
 
 
 @router.get("/{doc_id}/thumbnail")

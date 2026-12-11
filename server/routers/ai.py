@@ -25,6 +25,12 @@ router = APIRouter()
 
 class IndexRequest(BaseModel):
     force: bool = False
+    # Override the RecursiveCharacterTextSplitter config used for embedding.
+    # When omitted, the backend defaults (1000, 100) are used. The frontend
+    # passes the user's current chat-setting chunk_size so the embedded chunks
+    # match what the parsed-markdown viewer previews.
+    chunk_size: Optional[int] = None
+    chunk_overlap: Optional[int] = None
 
 
 class SearchRequest(BaseModel):
@@ -55,7 +61,14 @@ class ChatRequest(BaseModel):
 @router.post("/index")
 def index_endpoint(req: IndexRequest, project_id: str = Depends(get_current_project)):
     try:
-        result = embeddings.index_documents(project_id, force=req.force)
+        # Only forward the override if the caller actually sent a value; pass
+        # None through so index_documents falls back to its own defaults.
+        result = embeddings.index_documents(
+            project_id,
+            force=req.force,
+            chunk_size=req.chunk_size if req.chunk_size is not None else embeddings._CHUNK_SIZE,
+            chunk_overlap=req.chunk_overlap if req.chunk_overlap is not None else embeddings._CHUNK_OVERLAP,
+        )
         return result
     except Exception as e:
         raise HTTPException(500, f"Indexing failed: {e}")

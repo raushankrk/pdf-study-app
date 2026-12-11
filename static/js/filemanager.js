@@ -1117,6 +1117,7 @@ function showDocContextMenu(x, y, docId) {
         <div class="cm-item" data-action="fav"><i class="fa-${doc.favorite ? 'solid' : 'regular'} fa-star"></i> ${doc.favorite ? 'Unstar' : 'Star'}</div>
         <div class="cm-item" data-action="tag"><i class="fa-solid fa-tag"></i> ${isDocTagged(docId) ? 'Untag' : 'Tag'}</div>
         <div class="cm-item" data-action="info"><i class="fa-solid fa-circle-info"></i> Properties</div>
+        <div class="cm-item" data-action="parsed-md"><i class="fa-solid fa-file-lines"></i> View parsed Markdown</div>
         <div class="cm-sep"></div>
         <div class="cm-item cm-danger" data-action="delete"><i class="fa-solid fa-trash"></i> Delete <span class="cm-key">Del</span></div>
     `;
@@ -1137,6 +1138,7 @@ function showDocContextMenu(x, y, docId) {
             else if (action === 'fav') toggleFavorite(docId);
             else if (action === 'tag') toggleDocTag(docId);
             else if (action === 'info') showFileProperties(docId);
+            else if (action === 'parsed-md') showParsedMarkdown(docId);
             else if (action === 'delete') {
                 if (isMulti) showBulkDeleteDialog();
                 else deleteDocument(docId);
@@ -1380,6 +1382,9 @@ async function _deleteDocumentRecord(id) {
     delete state.annotations[id];
     // Drop the resume-on-reopen position memory for this doc too.
     if (state.lastPositions) delete state.lastPositions[id];
+    // Drop cached OCR line boxes for this doc (server deletes page_text on
+    // cascade, so the cached entries are now dead).
+    if (typeof invalidateOcrLinesCache === 'function') invalidateOcrLinesCache(id);
     // Untag it (quick-switch rail) — the doc no longer exists.
     if (Array.isArray(state.taggedDocIds)) {
         state.taggedDocIds = state.taggedDocIds.filter(x => x !== id);
@@ -1437,6 +1442,154 @@ function showFileProperties(docId) {
         </div>
     `;
     showModal("File Properties", html);
+}
+
+// ---- View parsed Markdown ----
+// Opens a modal showing the LangChain chunk breakdown for a document. Each
+// chunk is delimited by a banner so the boundary between chunks is visible:
+//
+//   ============ chunk-1 ===============
+//   Chapter 2 > Methods
+//   <chunk text>
+//   ============ chunk-2 ===============
+//   ...
+//
+// The chunk text already carries the page's Markdown content (with the
+// heading path on its own line), so we render chunks directly — no separate
+// "raw page markdown" block. The chunk boundaries come straight from the
+// backend (embeddings.get_doc_parsed_markdown), which re-runs the same
+// splitters used at index time and honors the current chunk-size setting.
+let _parsedMdData = null;     // last fetched document breakdown
+
+function _formatParsedPage(page) {
+    // Build the verbatim text shown in the <pre> for one page: chunks only.
+    // Chunks are numbered GLOBALLY across the whole PDF (not per page), so a
+    // chunk that spans a page boundary keeps its number and reappears on each
+    // page it touches. The page where the chunk starts shows
+    //   ============ chunk-N ===============
+    // and any page where the same chunk CONTINUES from a previous page shows
+    //   ============ chunk-N continue ===============
+    const lines = [];
+    if (!page || page.status === 'not_parsed') {
+        lines.push('(This page has not been parsed yet. Index the document first.)');
+        return lines.join('\n');
+    }
+    if (page.status === 'no_text') {
+        lines.push('(No text could be recovered for this page.)');
+        return lines.join('\n');
+    }
+    if (page.status === 'failed') {
+        lines.push('(Parsing failed for this page.)');
+        return lines.join('\n');
+    }
+    const chunks = page.chunks || [];
+    if (chunks.length === 0) {
+        lines.push('(no chunks produced for this page)');
+        return lines.join('\n');
+    }
+    for (const c of chunks) {
+        if (c.is_continuation) {
+            lines.push(`============ chunk-${c.index} continue ===============`);
+        } else {
+            lines.push(`============ chunk-${c.index} ===============`);
+        }
+        // Show the heading path only on the page where the chunk STARTS — a
+        // continuation already showed it on the originating page.
+        if (c.heading_path && !c.is_continuation) {
+            lines.push(c.heading_path);
+        }
+        lines.push(c.text);
+        lines.push('');
+    }
+    return lines.join('\n');
+}
+
+async function showParsedMarkdown(docId) {
+    const doc = state.documents[docId];
+    if (!doc) return;
+    const modal = document.getElementById('parsed-md-modal');
+    const titleEl = document.getElementById('parsed-md-title');
+    const bodyEl = document.getElementById('parsed-md-body');
+    const metaEl = document.getElementById('parsed-md-meta');
+    const selectEl = document.getElementById('parsed-md-page-select');
+
+    // Pass the current chat-setting chunk size so the viewer reflects any
+    // change the user just made in the AI settings — without a re-index.
+    const chunkSize = state.aiSettings && state.aiSettings.chunkSize
+        ? Number(state.aiSettings.chunkSize) : null;
+
+    titleEl.textContent = `Parsed Markdown — ${doc.name}`;
+    bodyEl.textContent = 'Loading…';
+    metaEl.textContent = '';
+    selectEl.innerHTML = '';
+    modal.classList.remove('hidden');
+
+    let data;
+    try {
+        data = await Api.getDocumentMarkdown(docId, chunkSize);
+    } catch (err) {
+        bodyEl.textContent = 'Failed to load parsed markdown:\n' + String(err);
+        return;
+    }
+    _parsedMdData = data;
+
+    if (!data.indexed) {
+        bodyEl.textContent =
+            'This document has not been indexed yet.\n\n' +
+            'Open the AI panel and click "Index Documents" (or "Re-index") to ' +
+            'parse it with LiteParse. The parsed Markdown and chunk breakdown ' +
+            'will appear here once indexing is done.';
+        metaEl.textContent = 'Not indexed';
+        return;
+    }
+
+    // Populate the page selector. Chunk numbers are GLOBAL across the whole
+    // PDF, so each page's label shows the range of global chunk numbers it
+    // contains (e.g. "chunk 3-5") — that's what makes the numbering meaningful
+    // when chunks span page boundaries.
+    const pages = data.pages || [];
+    const totalChunks = (data.total_chunks != null) ? data.total_chunks : null;
+    pages.forEach((p, i) => {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        const pchunks = p.chunks || [];
+        let label;
+        if (pchunks.length === 0) {
+            label = 'no chunks';
+        } else {
+            const idxs = pchunks.map(c => c.index);
+            const lo = Math.min(...idxs), hi = Math.max(...idxs);
+            label = (lo === hi) ? `chunk ${lo}` : `chunk ${lo}-${hi}`;
+            const cont = pchunks.filter(c => c.is_continuation).length;
+            if (cont > 0) label += ` · ${cont} continue`;
+        }
+        opt.textContent = `Page ${p.page_num} · ${p.status} · ${label}`;
+        selectEl.appendChild(opt);
+    });
+
+    const renderPage = (idx) => {
+        const p = pages[idx];
+        if (!p) { bodyEl.textContent = ''; return; }
+        bodyEl.textContent = _formatParsedPage(p);
+        // Show the active chunk-size config (from the backend response, which
+        // echoes back what was actually applied) so the user can confirm their
+        // chat-setting value is reflected in the viewer. Total chunks are the
+        // document-global count (not per page) so the user sees the real
+        // number of embedded segments for the current size.
+        const cs = (data.chunk_size != null) ? data.chunk_size : '1000';
+        const co = (data.chunk_overlap != null) ? data.chunk_overlap : '100';
+        const totalStr = (totalChunks != null) ? `${totalChunks} total chunks · ` : '';
+        metaEl.textContent = `Page ${p.page_num} / ${pages.length} · ` +
+            `${p.status} · ${totalStr}chunk_size=${cs} overlap=${co}`;
+    };
+
+    selectEl.onchange = () => renderPage(parseInt(selectEl.value, 10) || 0);
+    renderPage(0);
+}
+
+function closeParsedMarkdownModal() {
+    const modal = document.getElementById('parsed-md-modal');
+    if (modal) modal.classList.add('hidden');
 }
 
 // ---- Paste / clipboard ----
@@ -1517,6 +1670,8 @@ window.toggleDocTag = toggleDocTag;
 window.duplicateDocument = duplicateDocument;
 window.showMoveDialog = showMoveDialog;
 window.showFileProperties = showFileProperties;
+window.showParsedMarkdown = showParsedMarkdown;
+window.closeParsedMarkdownModal = closeParsedMarkdownModal;
 window.selectAllFiles = selectAllFiles;
 window.clearFileSelection = clearFileSelection;
 window.showBulkDeleteDialog = showBulkDeleteDialog;

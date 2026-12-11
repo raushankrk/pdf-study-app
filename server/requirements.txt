@@ -21,3 +21,12 @@ anyio>=4.0.0
 # extraction + thumbnail generation during indexing. Without it, indexing will
 # be severely limited (text extraction will not work for AI/RAG search).
 PyMuPDF>=1.23.0
+
+# PDF parsing + OCR for indexing (scanned PDFs give text too). Produces Markdown
+# per page plus line bounding boxes, which we store in the `page_text` table.
+liteparse>=2.0
+
+# Markdown-aware chunking for embeddings: per-page Markdown is split with
+# MarkdownHeaderTextSplitter (#, ##, ###) then RecursiveCharacterTextSplitter
+# (chunk_size=1000, chunk_overlap=100) so every chunk keeps its page_id.
+langchain-text-splitters>=0.2.0

@@ -292,7 +292,25 @@ async function renderPage(side) {
         }
 
         const textContent = await page.getTextContent();
-        renderTextLayerCustom(textContent, textLayer, viewport);
+        // ---- Selectable / searchable text layer ----
+        // Native (born-digital) pages: pdf.js getTextContent() returns items;
+        // renderTextLayerCustom builds the transparent selectable spans from
+        // them (this is the existing behavior).
+        // Scanned / image-only pages: getTextContent() returns nothing. We
+        // fall back to the OCR line boxes parsed server-side by LiteParse
+        // (stored in page_text.lines_json) and position each line as a
+        // transparent span scaled by viewState.scale (PDF points -> pixels).
+        // The spans inherit the existing .textLayer pointer-events gating
+        // (active only in navigation/select mode — see style.css).
+        const hasPdfText = textContent.items.some(it => it.str && it.str.length > 0);
+        if (hasPdfText) {
+            renderTextLayerCustom(textContent, textLayer, viewport);
+        } else {
+            await renderOcrTextLayer(side, textLayer, viewport, doc, viewState);
+        }
+        // commitZoom hides the text layer during a zoom swap; restore it now
+        // that the spans have been rebuilt at the new scale.
+        textLayer.style.visibility = '';
 
         const searchInput = document.getElementById(`${side}-search-input`);
         if (!searchInput.classList.contains('hidden') && searchInput.value) {
@@ -565,6 +583,10 @@ async function deleteCurrentPage(side) {
             delete state.annotations[docId][deletedPageId];
             await saveAnnotationsToDB(docId, state.annotations[docId]);
         }
+        // The PDF bytes changed, so the cached OCR line boxes for this doc
+        // are stale — drop them so the text layer / search re-fetches.
+        originalDoc.pageLinesCache = {};
+        if (typeof invalidateOcrLinesCache === 'function') invalidateOcrLinesCache(docId);
 
         // Embeddings tied to the deleted page are removed; all others keep their pageId unchanged.
         state.embeddings = state.embeddings.filter(e => !(e.docId === docId && e.pageId === deletedPageId));
@@ -663,6 +685,10 @@ async function insertPage(side, type) {
         const newPageIds = [...originalDoc.pageIds];
         newPageIds.splice(insertIndex, 0, newPageId); // insertIndex is 0-based slot right after the ref page
         originalDoc.pageIds = newPageIds;
+        // The PDF bytes changed (a new page was inserted), so cached OCR
+        // line boxes for this doc are stale — drop them.
+        originalDoc.pageLinesCache = {};
+        if (typeof invalidateOcrLinesCache === 'function') invalidateOcrLinesCache(docId);
 
         const newPdfJsDoc = await pdfjsLib.getDocument(newPdfBytes).promise;
 
@@ -709,14 +735,72 @@ function renderTextLayerCustom(textContent, textLayerDiv, viewport) {
         const div = document.createElement('span');
         div.textContent = item.str;
         const left = tx[4];
-        const top = tx[5] - fontSize; 
-        const width = tx[0] * item.width; 
+        const top = tx[5] - fontSize;
+        const width = tx[0] * item.width;
         div.style.left = `${left}px`;
         div.style.top = `${top}px`;
         div.style.fontSize = `${fontSize}px`;
         div.style.fontFamily = item.fontName || 'sans-serif';
         div.style.width = `${width}px`;
         textLayerDiv.appendChild(div);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Selectable text layer for SCANNED pages (no pdf.js native text).
+// ---------------------------------------------------------------------------
+// LiteParse OCR line boxes are stored server-side in page_text.lines_json as
+// {text, x0, y0, x1, y1} in PDF points (72 DPI, top-left origin). We render
+// each line as an absolutely positioned transparent <span> scaled by the
+// current viewport scale (PDF points -> pixels), so the user can select and
+// search the OCR text exactly like native text.
+//
+// The OCR spans live inside the same .textLayer div, so they inherit the
+// existing pointer-events / user-select gating from style.css: they only
+// capture the mouse in navigation (select) mode and stay out of the way of
+// the pen, highlighter, snip and link tools.
+//
+// We cache the fetched lines per (docId, pageId) on the doc object so a
+// re-render at a new zoom doesn't refetch.
+async function _fetchPageLines(doc, pageId) {
+    if (!doc.pageLinesCache) doc.pageLinesCache = {};
+    if (pageId in doc.pageLinesCache) return doc.pageLinesCache[pageId];
+    try {
+        const data = await Api.getPageLines(doc.id, pageId);
+        doc.pageLinesCache[pageId] = data && data.lines ? data.lines : [];
+    } catch (e) {
+        // Missing page_text row (e.g. not indexed yet) — empty layer.
+        doc.pageLinesCache[pageId] = [];
+    }
+    return doc.pageLinesCache[pageId];
+}
+
+async function renderOcrTextLayer(side, textLayerDiv, viewport, doc, viewState) {
+    textLayerDiv.innerHTML = '';
+    if (!viewState.pageId) return;
+    const lines = await _fetchPageLines(doc, viewState.pageId);
+    if (!lines || lines.length === 0) return;
+
+    // PDF points -> pixels: multiply by the viewport scale.
+    const scale = viewport.scale || viewState.scale || 1;
+    for (const ln of lines) {
+        const text = ln.text || '';
+        if (!text.length) continue;
+        const span = document.createElement('span');
+        span.textContent = text;
+        // Lines come in as PDF points (top-left origin). The wrapper has the
+        // same width/height as the rendered canvas (viewport dimensions), so
+        // we place each span at the scaled PDF coordinates directly.
+        span.style.left = `${ln.x0 * scale}px`;
+        span.style.top = `${ln.y0 * scale}px`;
+        span.style.width = `${(ln.x1 - ln.x0) * scale}px`;
+        span.style.height = `${Math.max((ln.y1 - ln.y0) * scale, 1)}px`;
+        // Font size ~ line height so the browser hit-tests the whole box,
+        // not just the glyph baseline.
+        span.style.fontSize = `${Math.max((ln.y1 - ln.y0) * scale, 6)}px`;
+        span.style.lineHeight = `${Math.max((ln.y1 - ln.y0) * scale, 6)}px`;
+        span.style.fontFamily = 'sans-serif';
+        textLayerDiv.appendChild(span);
     }
 }
 

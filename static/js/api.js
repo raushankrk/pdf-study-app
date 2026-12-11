@@ -102,6 +102,32 @@ const Api = {
         return _fetch(`/documents/${docId}/file`, { method: 'PUT', body: form });
     },
 
+    // Per-page parsed text (Markdown + line boxes) for the selectable /
+    // searchable text layer. Returns { status, markdown, lines } where lines
+    // is an array of {text, x0, y0, x1, y1} in PDF points.
+    async getPageLines(docId, pageId) {
+        return _fetch(`/documents/${docId}/pages/${pageId}/lines`);
+    },
+
+    // Full per-page parsed Markdown + the LangChain chunk breakdown for the
+    // "View parsed Markdown" file action. Returns
+    // { doc_id, name, indexed, chunk_size, chunk_overlap,
+    //   pages: [{ page_id, page_num, status, markdown,
+    //   chunks: [{ index, heading_path, text }] }] }.
+    //
+    // chunkSize / chunkOverlap (optional) override the splitter config so the
+    // viewer previews the boundaries the user's current chat settings would
+    // produce — pass the live state.aiSettings.chunkSize so changing it in the
+    // chat settings is reflected without a re-index.
+    async getDocumentMarkdown(docId, chunkSize = null) {
+        const qs = new URLSearchParams();
+        if (chunkSize != null && !Number.isNaN(Number(chunkSize))) {
+            qs.set('chunk_size', String(chunkSize));
+        }
+        const suffix = qs.toString() ? `?${qs.toString()}` : '';
+        return _fetch(`/documents/${docId}/markdown${suffix}`);
+    },
+
     // ---- Folders ----
     async listFolders() {
         return _fetch('/folders');
@@ -340,8 +366,15 @@ const Api = {
     },
 
     // ---- AI / RAG ----
-    async triggerIndexing(force = false) {
-        return _fetch('/ai/index', { method: 'POST', body: { force } });
+    async triggerIndexing(force = false, chunkSize = null) {
+        // chunkSize is forwarded so the embedded chunks honor the user's
+        // current chat-setting value (state.aiSettings.chunkSize). null =>
+        // let the backend use its own default.
+        const body = { force };
+        if (chunkSize != null && !Number.isNaN(Number(chunkSize))) {
+            body.chunk_size = Number(chunkSize);
+        }
+        return _fetch('/ai/index', { method: 'POST', body });
     },
     async getIndexingStatus() {
         return _fetch('/ai/index/status');

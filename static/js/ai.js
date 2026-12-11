@@ -187,9 +187,24 @@ async function indexDocuments(force = false) {
 
     try {
         // Trigger server-side indexing. This call blocks until done — for large
-        // libraries (100+ PDFs), consider running this in a background task on
-        // the server. For now, we wait synchronously.
-        const result = await Api.triggerIndexing(force);
+        // libraries (100+ PDFs), consider running this in a background task on the
+        // server. For now, we wait synchronously.
+        // Pass the current chat-setting chunk size so the embedded chunks match
+        // the boundaries the parsed-markdown viewer previews.
+        const chunkSize = state.aiSettings && state.aiSettings.chunkSize
+            ? Number(state.aiSettings.chunkSize) : null;
+        const result = await Api.triggerIndexing(force, chunkSize);
+        // The server re-parsed every PDF (force) or all new PDFs with LiteParse,
+        // so the cached OCR line boxes (page_text.lines) may have changed.
+        // Drop them so the text layer / search re-fetches fresh data.
+        if (typeof invalidateOcrLinesCache === 'function') invalidateOcrLinesCache();
+        if (state.documents) {
+            for (const id in state.documents) {
+                if (state.documents[id] && state.documents[id].pageLinesCache) {
+                    state.documents[id].pageLinesCache = {};
+                }
+            }
+        }
         if (result && result.total_embeddings !== undefined) {
             state.embeddings = [];  // Embeddings now live server-side; we don't keep them in browser memory.
             updateAIStatus(`Ready. ${result.total_embeddings} segments indexed.`);

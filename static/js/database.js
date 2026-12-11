@@ -46,6 +46,12 @@ async function saveDocumentToDB(docData) {
     if (fileBlob instanceof Blob) {
         try {
             await Api.replaceDocumentFile(id, fileBlob);
+            // The server-side PDF was replaced, so cached OCR line boxes
+            // (page_text.lines) for this doc are now stale.
+            if (typeof invalidateOcrLinesCache === 'function') invalidateOcrLinesCache(id);
+            if (state.documents && state.documents[id] && state.documents[id].pageLinesCache) {
+                state.documents[id].pageLinesCache = {};
+            }
         } catch (err) {
             console.error('Failed to upload PDF file:', err);
         }
