@@ -154,8 +154,11 @@ def index_documents(project_id: str, force: bool = False) -> dict:
 
 
 def search(project_id: str, question: str, top_k: int = 8, min_score: float = 0.65,
-           context_budget: int = 4000) -> list[dict]:
-    """Semantic search: embed the question, score all chunks in this project, return top hits."""
+           context_budget: int = 4000, doc_ids: list | None = None) -> list[dict]:
+    """Semantic search: embed the question, score all chunks in this project, return top hits.
+
+    If `doc_ids` is given, ONLY chunks of those documents are considered
+    (used by the chat's "@" file/folder scope)."""
     try:
         q_vec = ollama.get_embedding(question)
     except Exception as e:
@@ -164,10 +167,24 @@ def search(project_id: str, question: str, top_k: int = 8, min_score: float = 0.
     if not q_vec:
         return [{"error": "Empty embedding returned"}]
 
-    rows = db.query_all(
-        "SELECT id, doc_id, page_id, text, vector_json FROM embeddings WHERE project_id = ?",
-        (project_id,)
-    )
+    if doc_ids is not None:
+        doc_ids = list(dict.fromkeys(doc_ids))
+        if not doc_ids:
+            return []
+        rows = []
+        for i in range(0, len(doc_ids), 500):          # stay under SQLite's variable limit
+            part = doc_ids[i:i + 500]
+            marks = ",".join("?" * len(part))
+            rows += db.query_all(
+                "SELECT id, doc_id, page_id, text, vector_json FROM embeddings "
+                f"WHERE project_id = ? AND doc_id IN ({marks})",
+                (project_id, *part)
+            )
+    else:
+        rows = db.query_all(
+            "SELECT id, doc_id, page_id, text, vector_json FROM embeddings WHERE project_id = ?",
+            (project_id,)
+        )
     scored = []
     for row in rows:
         try:

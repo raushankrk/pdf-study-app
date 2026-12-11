@@ -3311,3 +3311,46 @@ body #float-sidebar {
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
 }
+
+/* --- AI chat: "@" file / folder scope (js/chatmention.js) --- */
+#mention-chips {
+    display: flex; flex-wrap: wrap; gap: 4px;
+    max-height: 66px; overflow-y: auto;
+    margin-bottom: 6px;
+}
+#mention-chips.hidden { display: none; }
+.mention-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    max-width: 100%;
+    padding: 2px 4px 2px 8px;
+    font-size: 11px; line-height: 16px;
+    color: #1d4ed8; background: #eff6ff;
+    border: 1px solid #bfdbfe; border-radius: 999px;
+}
+.mention-chip-folder { color: #b45309; background: #fffbeb; border-color: #fde68a; }
+.mention-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.mention-chip-x {
+    width: 16px; height: 16px; border: 0; border-radius: 50%;
+    background: transparent; color: inherit; cursor: pointer;
+    font-size: 14px; line-height: 14px; padding: 0;
+}
+.mention-chip-x:hover { background: rgba(0, 0, 0, 0.12); }
+#mention-popup {
+    position: absolute; left: 0; right: 0; bottom: calc(100% + 6px);
+    max-height: 220px; overflow-y: auto; z-index: 80;
+    background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); padding: 4px;
+}
+#mention-popup.hidden { display: none; }
+.mention-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 7px;
+    font-size: 12px; color: #374151; cursor: pointer;
+}
+.mention-item.active { background: #eff6ff; color: #1d4ed8; }
+.mention-item i { width: 14px; text-align: center; color: #6b7280; }
+.mention-item .fa-folder { color: #d97706; }
+.mention-item .fa-file-pdf { color: #dc2626; }
+.mention-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-item-n { font-size: 10px; color: #9ca3af; }
+.mention-empty { padding: 8px; font-size: 12px; color: #9ca3af; text-align: center; }

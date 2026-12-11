@@ -47,6 +47,9 @@ class ChatRequest(BaseModel):
     similarity_threshold: float = 0.65
     context_budget: int = 4000
     max_chunks: int = 8
+    # None = search the whole project; a list = search ONLY these documents
+    # (chat "@" file/folder scope — folders are expanded to doc ids by the client).
+    doc_ids: Optional[list[str]] = None
 
 
 @router.post("/index")
@@ -110,7 +113,13 @@ def chat_endpoint(req: ChatRequest, project_id: str = Depends(get_current_projec
                 top_k=req.max_chunks,
                 min_score=req.similarity_threshold,
                 context_budget=req.context_budget,
+                doc_ids=req.doc_ids,
             )
+            if req.doc_ids is not None and not search_results:
+                msg = ("The selected files/folders have no indexed text yet. "
+                       "Re-index the PDFs (or pick other files) and try again.")
+                yield f"data: {json.dumps({'type': 'error', 'message': msg})}\n\n"
+                return
             if search_results and "error" in search_results[0]:
                 yield f"data: {json.dumps({'type': 'error', 'message': search_results[0]['error']})}\n\n"
                 return

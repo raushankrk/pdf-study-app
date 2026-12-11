@@ -273,7 +273,10 @@ function insertCitationChips(html, scoredEmbeddings) {
         const snippet = emb.text.length > 150 ? emb.text.substring(0, 150) + "..." : emb.text;
         const tooltipText = `Source: ${emb.docName} (Page ${getCurrentPageNumForChunk(emb)})&#10;Text: ${snippet}`;
 
-        return `<span class="citation-chip" onclick="handleCitationClick(this)" data-doc="${emb.docId}" data-page-id="${emb.pageId}" data-text="${encodeURIComponent(emb.text)}" title="${escapeHtml(tooltipText)}">${num}</span>`;
+        // Server sources are snake_case (doc_id / page_id); older chunks camelCase.
+        const cDoc = emb.doc_id || emb.docId || '';
+        const cPage = emb.page_id || emb.pageId || '';
+        return `<span class="citation-chip" onclick="handleCitationClick(this)" data-doc="${cDoc}" data-page-id="${cPage}" data-text="${encodeURIComponent(emb.text)}" title="${escapeHtml(tooltipText)}">${num}</span>`;
     };
 
     // Split on <pre>...</pre> and <code>...</code> blocks so we skip citation replacement inside them
@@ -347,6 +350,13 @@ async function handleChat() {
     const chat = state.chats.find(c => c.id === state.currentChatId);
     if (!chat) return;
 
+    // "@" scope: files / folders picked with @ — answer ONLY from those PDFs.
+    const scope = typeof getChatScope === 'function' ? getChatScope() : { items: [], docIds: [] };
+    if (scope.items.length && scope.docIds.length === 0) {
+        updateAIStatus('The selected folder(s) contain no PDFs.');
+        return;
+    }
+
     // Mark streaming BEFORE any save so the sync refresh can't wipe the chat pane.
     state.streamingChatId = chat.id;
 
@@ -361,8 +371,15 @@ async function handleChat() {
     }
 
     // User message
-    chat.messages.push({ role: 'user', html: escapeHtml(question) });
-    appendMessageToDOM('user', escapeHtml(question));
+    let userHtml = escapeHtml(question);
+    if (scope.items.length) {
+        userHtml += '<div class="mt-1 flex flex-wrap gap-1">' + scope.items.map(it =>
+            `<span class="mention-chip ${it.type === 'folder' ? 'mention-chip-folder' : ''}" style="padding-right:8px">` +
+            `<i class="fa-solid ${it.type === 'folder' ? 'fa-folder' : 'fa-file-pdf'}"></i>${escapeHtml(it.name)}</span>`
+        ).join('') + '</div>';
+    }
+    chat.messages.push({ role: 'user', html: userHtml });
+    appendMessageToDOM('user', userHtml);
 
     els.chatInput.value = '';
     updateAIStatus("Thinking...");
@@ -420,6 +437,8 @@ async function handleChat() {
         similarity_threshold: state.aiSettings.similarityThreshold,
         context_budget: state.aiSettings.contextBudget,
         max_chunks: state.aiSettings.maxChunks,
+        // null = search the whole project; a list = search only these PDFs.
+        doc_ids: scope.items.length ? scope.docIds : null,
     };
 
     try {
@@ -461,7 +480,7 @@ async function handleChat() {
             },
         });
         await saveChatToDB(chat);
-        updateAIStatus("Ready");
+        updateAIStatus(scope.items.length ? `Answering only from ${scope.docIds.length} selected PDF${scope.docIds.length === 1 ? '' : 's'}` : "Ready");
     } catch (err) {
         console.error('Chat failed:', err);
         contentBubble.innerHTML = `<span class="text-red-500">Error: ${escapeHtml(String(err))}</span>`;
@@ -473,59 +492,83 @@ async function handleChat() {
     }
 }
 
-window.handleCitationClick = function(el) {
-    const docId = el.dataset.doc;
-    const pageId = el.dataset.pageId;
-    const text = decodeURIComponent(el.dataset.text);
+// ---- Citation / source-chip clicks ----------------------------------------
+// Pick the viewport that should show a cited PDF:
+//   1. a visible panel that already shows this PDF,
+//   2. else the right panel, then the left, if visible AND unlocked,
+//   3. else (both locked) a visible panel anyway — the user clicked a source
+//      on purpose, so it wins over the lock.
+// A minimized panel is never chosen (its canvas is hidden).
+function _pickCitationSide(docId) {
+    const visible = s => state.minimizedSide !== s;
+    for (const s of ['right', 'left']) {
+        if (visible(s) && state.view[s].docId === docId) return s;
+    }
+    const usable = s => visible(s) && !state.view[s].locked;
+    if (usable('right')) return 'right';
+    if (usable('left')) return 'left';
+    return visible('right') ? 'right' : 'left';
+}
 
-    if (!docId || !state.documents[docId]) return;
-
+async function openCitation(docId, pageId, text) {
     const doc = state.documents[docId];
-    // Resolve the CURRENT page number for this stable pageId — correct even if pages
-    // were inserted or deleted in this doc since the citation was created.
+    if (!doc) {
+        updateAIStatus('That PDF is no longer in this project.');
+        return;
+    }
+    // A page that was deleted since the answer was generated -> page 1.
+    if (!pageId || !(doc.pageIds || []).includes(pageId)) {
+        pageId = pageIdFromNum(doc, 1);
+    }
     const pageNum = pageNumFromId(doc, pageId);
+    const side = _pickCitationSide(docId);
+    const v = state.view[side];
 
-    // Track active citation state (rendered directly inside the upcoming renderPage cycle)
-    state.activeCitation = {
-        docId: docId,
-        pageId: pageId,
-        pageNum: pageNum,
-        text: text,
-        side: 'right',
-        scrolled: false // Freshly clicked, ensure it scrolls to view
-    };
+    // Tracked so renderPage() highlights the cited passage and scrolls to it.
+    state.activeCitation = { docId, pageId, pageNum, text, side, scrolled: false };
 
-    state.view.right.docId = docId;
-    state.view.right.pageId = pageId;
-    state.view.right.pageNum = pageNum;
-    
-    renderPage('right');
+    if (v.docId !== docId) v.scrollTop = 0;
+    v.docId = docId;
+    v.pageId = pageId;
+    v.pageNum = pageNum;
+
+    if (typeof setActivePdf === 'function') setActivePdf(side, false);
+    await renderPage(side);
+    if (typeof renderDocList === 'function') renderDocList();
+    if (typeof saveSettings === 'function') saveSettings();
+}
+
+// Chips saved by older versions can carry data-doc="undefined" (the server
+// sends snake_case ids). When the ids on the chip are unusable, recover them
+// from the answer's stored sources by matching the cited text.
+function _recoverCitation(docId, pageId, text) {
+    const docOk = docId && state.documents[docId];
+    const pageOk = docOk && pageId && (state.documents[docId].pageIds || []).includes(pageId);
+    if (docOk && pageOk) return { docId, pageId };
+    const chats = [state.chats.find(c => c.id === state.currentChatId), ...state.chats].filter(Boolean);
+    for (const chat of chats) {
+        for (let i = chat.messages.length - 1; i >= 0; i--) {
+            for (const chunk of (chat.messages[i].context || [])) {
+                if (chunk && chunk.text === text) {
+                    return { docId: chunk.doc_id || chunk.docId, pageId: chunk.page_id || chunk.pageId };
+                }
+            }
+        }
+    }
+    return { docId: docOk ? docId : null, pageId: null };
+}
+
+window.handleCitationClick = function(el) {
+    let text = '';
+    try { text = decodeURIComponent(el.dataset.text || ''); } catch (e) { text = el.dataset.text || ''; }
+    const r = _recoverCitation(el.dataset.doc, el.dataset.pageId, text);
+    if (!r.docId) { updateAIStatus('Could not find the PDF for this source.'); return; }
+    openCitation(r.docId, r.pageId, text);
 };
 
 window.jumpToCitation = function(index) {
     const chunk = state.currentContextChunks[index];
     if (!chunk) return;
-
-    // Sources from the server use doc_id / page_id (snake_case); old in-memory
-    // chunks used docId / pageId. Support both for robustness.
-    const docId = chunk.doc_id || chunk.docId;
-    const pageId = chunk.page_id || chunk.pageId;
-
-    const doc = state.documents[docId];
-    const pageNum = doc ? pageNumFromId(doc, pageId) : 1;
-
-    state.activeCitation = {
-        docId: docId,
-        pageId: pageId,
-        pageNum: pageNum,
-        text: chunk.text,
-        side: 'right',
-        scrolled: false
-    };
-
-    state.view.right.docId = docId;
-    state.view.right.pageId = pageId;
-    state.view.right.pageNum = pageNum;
-
-    renderPage('right');
+    // Sources from the server use doc_id / page_id; old chunks docId / pageId.
+    openCitation(chunk.doc_id || chunk.docId, chunk.page_id || chunk.pageId, chunk.text);
 };
