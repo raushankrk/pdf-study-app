@@ -957,15 +957,119 @@ function renderTagRail() {
         usedColors.push(color);
         chip.style.background = color;
         chip.textContent = docTagShort(doc.name);
-        chip.title = `${doc.name} — open this PDF`;
+        chip.title = `${doc.name} — click to open, drag to reorder`;
         // Ring the chips of the PDFs currently open in a viewport.
         if (state.view.left.docId === docId || state.view.right.docId === docId) {
             chip.classList.add('tag-chip-active');
         }
         chip.onclick = () => {
+            // A drag-to-reorder gesture ends with a click — ignore that one.
+            if (chip._suppressClick) { chip._suppressClick = false; return; }
             if (typeof openDocumentSmart === 'function') openDocumentSmart(docId);
         };
         rail.appendChild(chip);
+        _enableTagChipReorder(rail, chip, docId);
+    });
+}
+
+// ---- Reorder tagged PDFs --------------------------------------------------
+// Drag a chip up/down the rail (mouse, finger or pencil) and release where it
+// should go; a blue line shows the drop position. Keyboard: focus a chip and
+// press Alt+ArrowUp / Alt+ArrowDown. The order is saved in settings
+// (state.taggedDocIds is already persisted in that order).
+function moveTaggedDoc(docId, newIndex) {
+    const order = (Array.isArray(state.taggedDocIds) ? state.taggedDocIds : [])
+        .filter(id => state.documents[id]);
+    const from = order.indexOf(docId);
+    if (from === -1) return false;
+    newIndex = Math.max(0, Math.min(order.length - 1, newIndex));
+    if (newIndex === from) return false;
+    order.splice(from, 1);
+    order.splice(newIndex, 0, docId);
+    state.taggedDocIds = order;
+    saveSettings();
+    renderTagRail();
+    return true;
+}
+
+function _enableTagChipReorder(rail, chip, docId) {
+    const THRESHOLD = 6;           // px of movement before a press becomes a drag
+    let drag = null;
+
+    const otherChips = () => Array.from(rail.querySelectorAll('.tag-chip')).filter(c => c !== chip);
+
+    function dropIndex(clientY) {
+        const others = otherChips();
+        let idx = others.length;
+        for (let i = 0; i < others.length; i++) {
+            const r = others[i].getBoundingClientRect();
+            if (clientY < r.top + r.height / 2) { idx = i; break; }
+        }
+        return { idx, others };
+    }
+
+    function showLine(idx, others) {
+        if (!others.length) return;
+        let line = rail.querySelector('.tag-drop-line');
+        if (!line) {
+            line = document.createElement('div');
+            line.className = 'tag-drop-line';
+            rail.appendChild(line);
+        }
+        const top = idx < others.length
+            ? others[idx].offsetTop - 5
+            : others[others.length - 1].offsetTop + others[others.length - 1].offsetHeight + 2;
+        line.style.top = top + 'px';
+    }
+
+    function cleanup() {
+        chip.classList.remove('tag-chip-dragging');
+        chip.style.transform = '';
+        rail.querySelector('.tag-drop-line')?.remove();
+    }
+
+    chip.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, active: false, idx: null };
+    });
+
+    chip.addEventListener('pointermove', (e) => {
+        if (!drag || drag.id !== e.pointerId) return;
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.active) {
+            if (Math.hypot(dx, dy) < THRESHOLD) return;
+            drag.active = true;
+            try { chip.setPointerCapture(e.pointerId); } catch (_) {}
+            chip.classList.add('tag-chip-dragging');
+        }
+        chip.style.transform = `translateY(${dy}px) scale(1.1)`;
+        const { idx, others } = dropIndex(e.clientY);
+        drag.idx = idx;
+        showLine(idx, others);
+    });
+
+    function finish(e, cancelled) {
+        if (!drag || drag.id !== e.pointerId) return;
+        const d = drag;
+        drag = null;
+        if (!d.active) return;
+        chip._suppressClick = true;                    // swallow the click that follows
+        setTimeout(() => { chip._suppressClick = false; }, 0);
+        const idx = d.idx;
+        cleanup();
+        if (!cancelled && idx !== null) moveTaggedDoc(docId, idx);
+    }
+    chip.addEventListener('pointerup', (e) => finish(e, false));
+    chip.addEventListener('pointercancel', (e) => finish(e, true));
+
+    chip.addEventListener('keydown', (e) => {
+        if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+        e.preventDefault();
+        const order = state.taggedDocIds.filter(id => state.documents[id]);
+        const i = order.indexOf(docId);
+        if (moveTaggedDoc(docId, i + (e.key === 'ArrowUp' ? -1 : 1))) {
+            rail.querySelector(`.tag-chip[data-doc-id="${docId}"]`)?.focus();
+        }
     });
 }
 

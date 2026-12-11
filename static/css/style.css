@@ -275,6 +275,7 @@ body.left-sidebar-collapsed .toggle-left-btn i { transform: rotate(180deg); }
     border-right: 1px solid #e5e7eb;
     overflow-y: auto;
     scrollbar-width: none;         /* few chips — keep the strip clean */
+    position: relative;            /* anchor for the .tag-drop-line indicator */
 }
 #tag-rail::-webkit-scrollbar { display: none; }
 body.left-sidebar-collapsed #tag-rail { display: flex; }
@@ -347,6 +348,26 @@ body.left-sidebar-collapsed #tag-rail { display: flex; }
 }
 .tag-chip:hover { transform: scale(1.1); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28); }
 .tag-chip:active { transform: scale(0.96); }
+/* Drag-to-reorder: chip follows the pointer, blue line marks the drop spot */
+.tag-chip { touch-action: none; user-select: none; -webkit-user-select: none; }
+.tag-chip-dragging {
+    z-index: 60;
+    opacity: 0.85;
+    cursor: grabbing;
+    transition: none !important;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+}
+.tag-drop-line {
+    position: absolute;
+    left: 50%;
+    width: 28px;
+    margin-left: -14px;
+    height: 3px;
+    border-radius: 2px;
+    background: #2563eb;
+    pointer-events: none;
+    z-index: 55;
+}
 /* Chip of a PDF currently open in a viewport: dark border + amber halo */
 .tag-chip-active {
     border-color: #111827;
