@@ -239,7 +239,7 @@ function captureSnip(side, x, y, w, h) {
 
     const base64 = tmpCanvas.toDataURL('image/png');
 
-    state.snip.phase = 'dragging';
+    state.snip.phase = 'waiting'; // wait for 2nd click (no cursor-following preview)
     state.snip.base64 = base64;
     state.snip.width = w; 
     state.snip.height = h;
@@ -250,19 +250,8 @@ function captureSnip(side, x, y, w, h) {
         y: y + (h / 2)
     };
 
-    els.snipPreview.src = base64;
-    
-    const wrapper = els[side + 'Wrapper'];
-    const visualWidth = w * wrapper.offsetWidth;
-    const visualHeight = h * wrapper.offsetHeight;
-
-    els.snipPreview.style.width = visualWidth + 'px';
-    els.snipPreview.style.height = visualHeight + 'px';
-    els.snipPreview.classList.remove('hidden');
-
-    // Attach to mouse immediately
-    els.snipPreview.style.left = (state.globalMouse.x - (visualWidth / 2)) + 'px';
-    els.snipPreview.style.top = (state.globalMouse.y - (visualHeight / 2)) + 'px';
+    // Preview is intentionally NOT shown / attached to the cursor any more.
+    // The snip is held in state.snip until the user's second click.
 }
 
 async function dropSnip(side, x, y) {
@@ -328,8 +317,9 @@ async function dropSnip(side, x, y) {
     await saveLinkToDB(newLink);
 
     renderAnnotations(side);
-    renderMarkersForView(state.snip.startSide);
-    renderMarkersForView(side);
+    // The user may have switched PDFs between the two clicks, so refresh both.
+    renderMarkersForView('left');
+    renderMarkersForView('right');
 
     // Swap tool state so user can immediately adjust/move the dropped image
     setAppMode('annotation');

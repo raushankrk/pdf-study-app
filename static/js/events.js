@@ -127,12 +127,15 @@ function handlePointerDown(e) {
             state.drawing.pointerId = e.pointerId;
             
             // Note: Visual rendering handled now by renderAnnotations in js/annotations.js
-        } else if (state.snip.phase === 'dragging') {
-            if (clickedSide && clickedSide !== state.snip.startSide && state.view[clickedSide].docId) {
+        } else if (state.snip.phase === 'waiting') {
+            // Second click (same as the Link tool): paste the snip at the
+            // click point of whichever PDF is shown in that panel.
+            // Clicks outside the panels (sidebar, tabs, header) are ignored
+            // so the user can switch PDFs while the snip is waiting.
+            // Esc or changing tool cancels the snip.
+            if (clickedSide && state.view[clickedSide].docId) {
                 const pos = getMousePosInViewport(e, clickedSide);
                 dropSnip(clickedSide, pos.x, pos.y);
-            } else {
-                cancelSnip();
             }
         }
         return;
@@ -467,9 +470,6 @@ function handlePointerMove(e) {
             const side = state.snip.startSide;
             state.snip.currentPos = getMousePosInViewport(e, side);
             renderAnnotations(side);
-        } else if (state.snip.phase === 'dragging') {
-            els.snipPreview.style.left = (e.clientX - (els.snipPreview.offsetWidth / 2)) + 'px';
-            els.snipPreview.style.top = (e.clientY - (els.snipPreview.offsetHeight / 2)) + 'px';
         }
         return;
     }

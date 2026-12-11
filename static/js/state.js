@@ -132,7 +132,7 @@ const state = {
     },
     snip: {
         active: false,
-        phase: 'idle', // 'idle' | 'drawing' | 'dragging'
+        phase: 'idle', // 'idle' | 'drawing' | 'waiting'
         startSide: null,
         startPos: null,
         currentPos: null,
